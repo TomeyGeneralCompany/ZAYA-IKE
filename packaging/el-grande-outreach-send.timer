@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for due El Grande campaign emails every 15 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+RandomizedDelaySec=45
+Persistent=true
+Unit=el-grande-outreach-send.service
+
+[Install]
+WantedBy=timers.target

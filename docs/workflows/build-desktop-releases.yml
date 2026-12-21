@@ -1,0 +1,155 @@
+name: El Grande Multi-Platform Releases (Windows, macOS, ChromeOS, Linux)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'LICENSE'
+      - 'packaging/**'
+      - 'integrations/all_by_devoll/**'
+      - 'outreach/**'
+      - '.github/workflows/build-desktop-releases.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION: "0.30.1"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller pillow reportlab tzdata -r outreach/requirements.txt
+      - name: Generate Windows icon & bundle ElGrande.exe
+        run: |
+          python packaging/make_icons.py
+          python -m PyInstaller packaging/el-grande.spec --noconfirm --clean
+      - name: Smoke-test bundled ElGrande.exe
+        run: |
+          python packaging/smoke_desktop.py dist\ElGrande\ElGrande.exe --no-browser
+      - name: Build Windows Setup.exe (Inno Setup) & Portable ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $cand = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $cand) { $isccPath = $cand } else { choco install innosetup -y; $isccPath = $cand }
+          } else {
+            $isccPath = $iscc.Source
+          }
+          & $isccPath packaging\windows\el-grande.iss
+          Compress-Archive -Path dist\ElGrande\* -DestinationPath "artifacts\El-Grande-Windows-v$env:APP_VERSION-Portable.zip" -Force
+          Get-ChildItem artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: el-grande-windows
+          path: artifacts/El-Grande-Windows-v*
+
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies & PyInstaller
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install pyinstaller pillow reportlab tzdata -r outreach/requirements.txt
+      - name: Generate macOS icon & bundle El Grande.app
+        run: |
+          python3 packaging/make_icons.py
+          python3 -m PyInstaller packaging/el-grande.spec --noconfirm --clean
+      - name: Smoke-test bundled El Grande.app
+        run: |
+          python3 packaging/smoke_desktop.py "dist/El Grande.app/Contents/MacOS/ElGrande" --no-browser
+      - name: Create drag-and-drop macOS DMG
+        run: |
+          mkdir -p artifacts build/dmg-stage
+          cp -R "dist/El Grande.app" build/dmg-stage/
+          ln -s /Applications build/dmg-stage/Applications
+          hdiutil create -volname "El Grande v${APP_VERSION}" \
+            -srcfolder build/dmg-stage \
+            -ov -format UDZO \
+            "artifacts/El-Grande-macOS-v${APP_VERSION}.dmg"
+          ls -lh artifacts/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: el-grande-macos
+          path: artifacts/El-Grande-macOS-v*.dmg
+
+  build-chromeos-and-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies & run unit tests
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install pillow reportlab tzdata -r outreach/requirements.txt
+          python3 -m unittest discover -s integrations/all_by_devoll -p 'test_*.py' -v
+          PYTHONPATH=outreach:integrations/all_by_devoll python3 -m unittest discover -s outreach/tests -p 'test_*.py' -v
+      - name: Generate icons & package ChromeOS + Linux/Zorin installers
+        run: |
+          python3 packaging/make_icons.py
+          bash packaging/build-chromeos-deb.sh "${APP_VERSION}"
+          bash packaging/build-deb.sh "${APP_VERSION}"
+          ls -lh artifacts/
+      - name: Smoke-test ChromeOS desktop runner & Linux Zorin .deb
+        run: |
+          python3 packaging/smoke_desktop.py python3 packaging/el_grande_desktop.py --no-browser
+          bash packaging/smoke-standalone.sh "artifacts/el-grande_${APP_VERSION}_all.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: el-grande-chromeos-linux
+          path: |
+            artifacts/El-Grande-ChromeOS-v*.deb
+            artifacts/el-grande_*_all.deb
+
+  publish-release:
+    needs: [build-windows, build-macos, build-chromeos-and-linux]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Compute SHA256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+      - name: Publish unified GitHub Release v0.30.1
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.30.1
+          name: El Grande Acquisitions v0.30.1 — Full Autonomous Acquisitions & Holding-Company Suite
+          body: |
+            Personal **El Grande Acquisitions v0.30.1** by **Tomey General Company LLC** — includes 24/7 Business & Real Estate Seller-Financing Acquisitions Suite PLUS the upgraded **Hayekian Price-Discovery 2-Way Intraday Stock Trader** (live SEC EDGAR 8-K filings, real-time news catalysts, Nasdaq short-interest & sector fundamentals, live ^VIX/Oil/NatGas/Gold/10Y/DXY/BTC cross-asset macro regime, 5-day real-data historical backtester, benchmark-relative dispersion, Efficiency Ratio noise filter, order-flow imbalance, automatic `$100` target auto-flatten & Profit Vault sweep, plus VWAP/EMA/MACD/ORB scalping, LONG & SHORT selling, market-wide mover & ADR screener, 2×/3× leveraged/inverse ETFs, `$1 → $100` % equity compounding, trailing stops, fast 60s intraday loop, and long-term daily strategies).
+
+            ### Downloads
+            - **Windows 10/11 (One-Click Installer):** `El-Grande-Windows-v0.30.1-Setup.exe` *(or `El-Grande-Windows-v0.30.1-Portable.zip` for USB/portable)*
+            - **macOS (Apple Silicon / Mac):** `El-Grande-macOS-v0.30.1.dmg` *(open DMG → drag **El Grande** to Applications)*
+            - **ChromeOS (Intel & ARM Chromebooks):** `El-Grande-ChromeOS-v0.30.1.deb` *(enable Linux in ChromeOS Settings → double-click `.deb` in Files → "Install with Linux")*
+            - **Linux / Zorin OS / Ubuntu / Debian:** `el-grande_0.30.1_all.deb`
+            - **Android Phone APK:** See [el-grande-android releases](https://github.com/TomeyGeneralCompany/el-grande-android/releases/latest)
+
+            *(For local Qwen3 AI on Windows/macOS/ChromeOS/Linux, install [Ollama](https://ollama.com) once and run `ollama pull qwen3:4b`.)*
+          files: release-assets/*
+          make_latest: true

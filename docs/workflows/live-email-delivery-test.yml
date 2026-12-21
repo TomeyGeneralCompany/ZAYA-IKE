@@ -1,0 +1,134 @@
+name: El Grande Live Email Delivery & Inbox Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      recipient_email:
+        description: Single email address to receive the live first-contact test email
+        required: true
+        default: "tomeygeneralcompanyllc@gmail.com"
+        type: string
+      business_website:
+        description: Public website to scan for the first-contact email draft
+        required: true
+        default: "https://tomeygeneralcompanyllc.com/"
+        type: string
+      business_name:
+        description: Prospect business name
+        required: false
+        default: "Tomey General Company LLC"
+        type: string
+      your_business_name:
+        description: Sender business name
+        required: false
+        default: "Tomey General Company"
+        type: string
+      your_name:
+        description: Sender name
+        required: false
+        default: "Isaiz Tomey"
+        type: string
+      your_website:
+        description: Sender website
+        required: false
+        default: "tomeygeneral.com"
+        type: string
+      your_phone:
+        description: Sender phone number (optional)
+        required: false
+        default: "(555) 234-5678"
+        type: string
+      qwen_model:
+        description: Ollama Qwen model to draft the email
+        required: false
+        default: "qwen2.5:3b"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  live-email-test:
+    name: Draft, send 1 live test email, and verify IMAP inbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
+      SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
+      SMTP_HOST: "smtp.gmail.com"
+      SMTP_PORT: "587"
+      IMAP_HOST: "imap.gmail.com"
+      IMAP_PORT: "993"
+      OUTREACH_AUTOSEND_ENABLED: "0"
+      EL_GRANDE_QWEN_MODEL: ${{ inputs.qwen_model }}
+      EL_GRANDE_OLLAMA_URL: "http://127.0.0.1:11434/api/chat"
+      EL_GRANDE_CONTROLLER_URL: "http://127.0.0.1:8766"
+      OUTREACH_BUSINESS_NAME: ${{ inputs.your_business_name }}
+      OUTREACH_FROM_NAME: ${{ inputs.your_name }}
+      OUTREACH_WEBSITE: ${{ inputs.your_website }}
+      OUTREACH_PHONE: ${{ inputs.your_phone }}
+      OUTREACH_TITLE: "Owner"
+      OUTREACH_TAGLINE: "local service and repair company"
+      OUTREACH_LOCATION: "Manistee County, Michigan"
+      OUTREACH_TEMPLATE_GREETING: "Hi, this is {sender} from {company}."
+      OUTREACH_TEMPLATE_INTRO: "We are a {tagline} based in {location}, serving the local area with {services}."
+      OUTREACH_TEMPLATE_RESEARCH_INTRO: "We were looking at your website, and we believe that we would be able to help you out with:"
+      OUTREACH_TEMPLATE_INVITATION: "If any of this interests you, and you would like to get in touch with us, feel free to choose from our many options: || You can reply to this email ({email}) || Call us at {phone} || Or get a hold of us through our website at {website}"
+      OUTREACH_TEMPLATE_CLOSING: "Thank you, and have a blessed day."
+    steps:
+      - name: Check Gmail secrets are configured
+        shell: bash
+        run: |
+          if [[ -z "${SMTP_EMAIL:-}" || -z "${SMTP_APP_PASSWORD:-}" ]]; then
+            echo "::error::Add SMTP_EMAIL (e.g. tomeygeneralcompanyllc@gmail.com) and SMTP_APP_PASSWORD (16-char Google App Password) in Repository Settings -> Secrets and variables -> Actions, then re-run."
+            exit 1
+          fi
+      - name: Check out El Grande
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip flask httpx dnspython python-dotenv reportlab
+      - name: Cache Ollama model weights
+        uses: actions/cache@v4
+        with:
+          path: ~/.ollama
+          key: ollama-model-${{ runner.os }}-${{ inputs.qwen_model }}
+      - name: Install and start local Ollama with Qwen model
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > /tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          ollama pull "$EL_GRANDE_QWEN_MODEL"
+      - name: Start Qwen controller, send 1 live email, and verify IMAP inbox
+        env:
+          PYTHONPATH: ${{ github.workspace }}/outreach:${{ github.workspace }}/integrations/all_by_devoll
+          TEST_TO: ${{ inputs.recipient_email }}
+          TEST_WEBSITE: ${{ inputs.business_website }}
+          TEST_NAME: ${{ inputs.business_name }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          TOKEN=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          echo "::add-mask::$TOKEN"
+          export EL_GRANDE_CONTROLLER_TOKEN="$TOKEN"
+          export EL_GRANDE_CONTROLLER_DB="/tmp/qwen-controller.sqlite3"
+          python3 integrations/all_by_devoll/qwen_controller_server.py > /tmp/controller.log 2>&1 &
+          CTRL_PID=$!
+          trap 'kill "$CTRL_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if python3 -c 'from controller_client import controller_health; controller_health()' >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          python3 outreach/tools/send_test_email.py             --to "$TEST_TO"             --website "$TEST_WEBSITE"             --name "$TEST_NAME"

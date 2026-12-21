@@ -1,0 +1,19 @@
+[Unit]
+Description=Prepare and send due El Grande campaign emails when enabled
+After=network-online.target el-grande-outreach.service el-grande-qwen-controller.service
+Wants=network-online.target el-grande-qwen-controller.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=840
+WorkingDirectory=/opt/el-grande/outreach
+Environment=PYTHONPATH=/opt/el-grande/outreach:/opt/el-grande/integrations/all_by_devoll
+Environment=OUTLEAD_HOME=%h/.local/share/el-grande/outreach
+Environment=OUTLEAD_ENV_FILE=%h/.config/el-grande/desk.env
+Environment=OUTLEAD_SEED_CSV=/opt/el-grande/outreach/data/manistee-county-prospects.csv
+ExecStart=/usr/bin/python3 /opt/el-grande/outreach/automatic_sender.py
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/.local/share/el-grande/outreach %h/.config/el-grande

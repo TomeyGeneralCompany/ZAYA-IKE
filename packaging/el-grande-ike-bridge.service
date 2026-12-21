@@ -1,0 +1,13 @@
+[Unit]
+Description=ZAYA-IKE Sovereign Local AI Bridge (IKE)
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/el-grande/desk.env
+ExecStart=/usr/bin/python3 /opt/el-grande/integrations/all_by_devoll/ike_runtime.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,349 @@
+name: El Grande Qwen email preview
+run-name: El Grande email preview — ${{ github.event.pull_request.number || inputs.pull_request_number || 'manual' }}
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      business_website:
+        description: Public business website to read and preview
+        required: true
+        type: string
+      business_name:
+        description: Business name (leave blank to use the website identity)
+        required: false
+        type: string
+      business_category:
+        description: Business type (for example, jewelry store or metal fabricator)
+        required: false
+        default: local business
+        type: string
+      recipient:
+        description: Optional display-only recipient override; otherwise scan the website
+        required: false
+        type: string
+      paragraph_first_pass_tokens:
+        description: First pass token ceiling for the benefit paragraph
+        required: false
+        default: '256'
+        type: choice
+        options:
+          - '160'
+          - '256'
+      pull_request_number:
+        description: PR to preview; leave blank for the newest merged or open PR
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  prepare:
+    name: Prepare email preview
+    runs-on: ubuntu-latest
+    outputs:
+      pr_number: ${{ steps.target.outputs.number }}
+      checkout_ref: ${{ steps.target.outputs.checkout_ref }}
+      website: ${{ steps.target.outputs.website }}
+      business_name: ${{ steps.target.outputs.business_name }}
+      business_category: ${{ steps.target.outputs.business_category }}
+      recipient: ${{ steps.target.outputs.recipient }}
+    steps:
+      - name: Validate PR and choose preview inputs
+        id: target
+        uses: actions/github-script@v7
+        env:
+          INPUT_WEBSITE: ${{ inputs.business_website }}
+          INPUT_NAME: ${{ inputs.business_name }}
+          INPUT_CATEGORY: ${{ inputs.business_category }}
+          INPUT_RECIPIENT: ${{ inputs.recipient }}
+          INPUT_PR: ${{ inputs.pull_request_number }}
+        with:
+          script: |
+            const expectedRepo = `${context.repo.owner}/${context.repo.repo}`.toLowerCase();
+            let pr, website, name, category, recipient, checkoutRef;
+
+            if (context.eventName === "pull_request") {
+              pr = context.payload.pull_request;
+              if (pr.user.login.toLowerCase() !== context.repo.owner.toLowerCase()) {
+                throw new Error("The laptop Qwen runner accepts only pull requests opened by the repository owner.");
+              }
+              if (!pr.head.repo || pr.head.repo.full_name.toLowerCase() !== expectedRepo) {
+                throw new Error("The laptop Qwen runner accepts only branches from this repository.");
+              }
+              const body = pr.body || "";
+              const field = (label) => {
+                const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                const match = body.match(new RegExp(`^\\s*(?:[-*]\\s*)?${escaped}:\\s*(.*?)\\s*$`, "im"));
+                return match ? match[1].trim() : "";
+              };
+              website = field("Email preview website");
+              name = field("Email preview business name");
+              category = field("Email preview category") || "local business";
+              recipient = field("Email preview recipient (display only)");
+              if (!website || website.includes("<")) {
+                throw new Error("Set `Email preview website: https://...` in the pull request description.");
+              }
+              // The PR event's merge ref makes this check run against the
+              // proposed change integrated with the current base branch.
+              checkoutRef = context.sha;
+            } else {
+              const requested = (process.env.INPUT_PR || "").trim();
+              if (requested) {
+                if (!/^\\d+$/.test(requested)) throw new Error("Enter a numeric pull request number.");
+                const response = await github.rest.pulls.get({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  pull_number: Number(requested),
+                });
+                pr = response.data;
+              } else {
+                const response = await github.rest.pulls.list({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  state: "all",
+                  sort: "created",
+                  direction: "desc",
+                  per_page: 100,
+                });
+                pr = response.data.find(item => item.state === "open" || item.merged_at);
+                if (!pr) throw new Error("There is no merged or open pull request to preview.");
+              }
+              if (pr.state !== "open" && !pr.merged_at) {
+                throw new Error(`PR #${pr.number} is closed without being merged.`);
+              }
+              if (pr.head.repo && pr.head.repo.full_name.toLowerCase() !== expectedRepo) {
+                throw new Error("The laptop Qwen runner only checks out pull requests from this repository.");
+              }
+              website = (process.env.INPUT_WEBSITE || "").trim();
+              name = (process.env.INPUT_NAME || "").trim();
+              category = (process.env.INPUT_CATEGORY || "local business").trim();
+              recipient = (process.env.INPUT_RECIPIENT || "").trim();
+              checkoutRef = pr.head.sha;
+            }
+
+            let parsed;
+            try { parsed = new URL(website); }
+            catch { throw new Error("Enter a complete public website URL beginning with https:// or http://."); }
+            if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+              throw new Error("The preview website must be a public http:// or https:// URL.");
+            }
+            core.setOutput("number", String(pr.number));
+            core.setOutput("checkout_ref", checkoutRef);
+            core.setOutput("website", website);
+            core.setOutput("business_name", name);
+            core.setOutput("business_category", category);
+            core.setOutput("recipient", recipient);
+            core.notice(`Previewing PR #${pr.number}: ${website}`);
+
+  preview:
+    name: Preview emails with local Qwen
+    needs: prepare
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 60
+    env:
+      SMTP_EMAIL: ""
+      SMTP_APP_PASSWORD: ""
+      OUTREACH_AUTOSEND_ENABLED: "0"
+      PREVIEW_WEBSITE: ${{ needs.prepare.outputs.website }}
+      PREVIEW_NAME: ${{ needs.prepare.outputs.business_name }}
+      PREVIEW_CATEGORY: ${{ needs.prepare.outputs.business_category }}
+      PREVIEW_RECIPIENT: ${{ needs.prepare.outputs.recipient }}
+
+    steps:
+      - name: Check out the PR version under test
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          persist-credentials: false
+
+      - name: Load preview identity settings
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          config_file="$HOME/.config/el-grande/desk.env"
+          if [[ ! -r "$config_file" ]]; then
+            echo "Missing $config_file. Open El Grande once and complete Sender Identity settings." >&2
+            exit 1
+          fi
+          python3 - "$config_file" "$GITHUB_ENV" <<'PY'
+          import secrets
+          import sys
+          from pathlib import Path
+
+          keys = {
+              "OUTREACH_FROM_NAME", "OUTREACH_TITLE", "OUTREACH_BUSINESS_NAME",
+              "OUTREACH_TAGLINE", "OUTREACH_LOCATION", "OUTREACH_PHONE",
+              "OUTREACH_WEBSITE", "OUTREACH_REPLY_NOTE", "OUTREACH_WHAT_YOU_SELL",
+              "OUTREACH_ANGLE", "OUTREACH_SERVICES", "OUTREACH_MODEL_INSTRUCTIONS",
+              "OUTREACH_TEMPLATE_GREETING", "OUTREACH_TEMPLATE_INTRO",
+              "OUTREACH_TEMPLATE_RESEARCH_INTRO", "OUTREACH_TEMPLATE_INVITATION",
+              "OUTREACH_TEMPLATE_CLOSING", "OUTREACH_TEMPLATE_SUBJECTS", "OUTREACH_TEMPLATE_QWEN_PREFIX",
+              "EL_GRANDE_QWEN_MODEL", "EL_GRANDE_QWEN_NUM_CTX",
+              "EL_GRANDE_QWEN_NUM_THREADS", "OUTREACH_CONTACT_EMAIL", "SMTP_EMAIL",
+          }
+          values = {}
+          for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+              if "=" in line and not line.lstrip().startswith("#"):
+                  key, value = line.split("=", 1)
+                  key = key.strip()
+                  if key in keys:
+                      values[key] = value.strip()
+          # Only public sender/template values are exported. Password fields
+          # are neither exported nor passed to the checkout code.
+          values["OUTREACH_CONTACT_EMAIL"] = (
+              values.get("OUTREACH_CONTACT_EMAIL") or values.get("SMTP_EMAIL", "")
+          )
+          allowed = sorted(key for key in keys if key != "SMTP_EMAIL" and key in values)
+          if "OUTREACH_CONTACT_EMAIL" not in allowed:
+              allowed.append("OUTREACH_CONTACT_EMAIL")
+          with open(sys.argv[2], "a", encoding="utf-8") as output:
+              for key in allowed:
+                  value = values.get(key, "")
+                  if "\n" not in value and "\r" not in value:
+                      output.write(f"{key}={value}\n")
+                  else:
+                      delimiter = "ELGRANDE_" + secrets.token_hex(16)
+                      output.write(f"{key}<<{delimiter}\n{value}\n{delimiter}\n")
+          PY
+
+      - name: Run the PR controller with local Qwen
+        env:
+          PYTHONPATH: ${{ github.workspace }}/outreach:${{ github.workspace }}/integrations/all_by_devoll
+          EL_GRANDE_OUTREACH_FIRST_PASS_TOKENS: ${{ inputs.paragraph_first_pass_tokens || '384' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          real_home="$HOME"
+          if [[ -d "$real_home/.local/share/el-grande/data" ]]; then
+            export EL_GRANDE_OLLAMA_LOCK_PATH="$real_home/.local/share/el-grande/data/ollama-inference.lock"
+          fi
+          mkdir -p "$RUNNER_TEMP/el-grande-preview-data" "$RUNNER_TEMP/el-grande-preview-home"
+          export HOME="$RUNNER_TEMP/el-grande-preview-home"
+          export OUTLEAD_HOME="$RUNNER_TEMP/el-grande-preview-data"
+          if ! curl -fsS --max-time 5 http://127.0.0.1:11434/api/tags >/dev/null; then
+            echo "Local Ollama is not responding on the laptop runner." >&2
+            exit 1
+          fi
+
+          export EL_GRANDE_CONTROLLER_BIND=127.0.0.1
+          export EL_GRANDE_CONTROLLER_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+          export EL_GRANDE_CONTROLLER_URL="http://127.0.0.1:${EL_GRANDE_CONTROLLER_PORT}"
+          export EL_GRANDE_CONTROLLER_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          export EL_GRANDE_CONTROLLER_DB="$RUNNER_TEMP/el-grande-preview-data/controller.sqlite3"
+          export EL_GRANDE_OLLAMA_URL="http://127.0.0.1:11434/api/chat"
+          echo "::add-mask::${EL_GRANDE_CONTROLLER_TOKEN}"
+
+          controller_log="$RUNNER_TEMP/el-grande-preview-controller.log"
+          /usr/bin/python3 integrations/all_by_devoll/qwen_controller_server.py >"$controller_log" 2>&1 &
+          controller_pid=$!
+          cleanup() { kill "$controller_pid" 2>/dev/null || true; wait "$controller_pid" 2>/dev/null || true; }
+          trap cleanup EXIT
+          for attempt in $(seq 1 30); do
+            if /usr/bin/python3 -c 'from controller_client import controller_health; controller_health()' >/dev/null 2>&1; then
+              break
+            fi
+            if ! kill -0 "$controller_pid" 2>/dev/null; then cat "$controller_log" >&2; exit 1; fi
+            sleep 1
+          done
+          /usr/bin/python3 -c 'from controller_client import controller_health; print("Local Qwen controller ready:", controller_health())'
+          /usr/bin/python3 outreach/tools/preview_proposal.py \
+            --website "$PREVIEW_WEBSITE" \
+            --name "$PREVIEW_NAME" \
+            --category "$PREVIEW_CATEGORY" \
+            --recipient "$PREVIEW_RECIPIENT" \
+            --output "$RUNNER_TEMP/el-grande-preview.html"
+
+      - name: Save the preview drafts as a run artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: el-grande-email-preview-pr-${{ needs.prepare.outputs.pr_number }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/el-grande-preview.html
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Compare paragraph ceilings after a successful preview
+        if: success()
+        timeout-minutes: 9
+        continue-on-error: true
+        env:
+          PYTHONPATH: ${{ github.workspace }}/integrations/all_by_devoll
+          EL_GRANDE_OLLAMA_QUEUE_TIMEOUT_SECONDS: '10'
+          EL_GRANDE_OLLAMA_INFERENCE_TIMEOUT_SECONDS: '240'
+          EL_GRANDE_OUTREACH_FIRST_PASS_TOKENS: '256'
+        shell: bash
+        run: |
+          export EL_GRANDE_CONTROLLER_DB="$RUNNER_TEMP/el-grande-preview-data/controller.sqlite3"
+          /usr/bin/python3 - <<'PYTHON'
+          import time
+
+          import qwen_controller
+
+          prompt = "Write one concise benefit paragraph for Oak Street Bakery in two to three sentences."
+          facts = (
+              "Oak Street Bakery runs a storefront and catering kitchen with daily waste. "
+              "Its staff also clears old stock and fixtures when rearranging its back room. "
+              "Explain how scheduled business trash pickup and low-cost cleanouts could help. "
+              "Name both services and return only the paragraph."
+          )
+          for limit in (256, 160):
+              print(f"Fixed-input Qwen comparison: first_pass_tokens={limit}", flush=True)
+              started = time.monotonic()
+              try:
+                  qwen_controller._infer_text(prompt, facts, limit)
+              except qwen_controller.ControllerError as exc:
+                  print(f"Fixed-input comparison failed at {limit}: {exc}", flush=True)
+              else:
+                  print(f"Fixed-input paragraph finished in {time.monotonic() - started:.2f}s", flush=True)
+          PYTHON
+
+      - name: Show controller timing and checkpoint log
+        if: always()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/el-grande-preview-controller.log"
+          if [[ -f "$log" ]]; then tail -n 120 "$log"; fi
+
+      - name: Record laptop inference state if preview fails
+        if: failure()
+        shell: bash
+        run: |
+          free -m || true
+          uptime || true
+          /usr/bin/python3 - <<'PYTHON'
+          import json
+          import urllib.request
+
+          for route, fields in (("version", ("version",)), ("ps", ("models",))):
+              try:
+                  with urllib.request.urlopen(f"http://127.0.0.1:11434/api/{route}", timeout=5) as response:
+                      body = json.load(response)
+                  if route == "ps":
+                      model_fields = ("name", "size", "size_vram", "context_length")
+                      body["models"] = [{key: model.get(key) for key in model_fields}
+                                        for model in body.get("models", [])]
+                  print(f"Ollama {route}:", {key: body.get(key) for key in fields})
+              except (OSError, ValueError) as exc:
+                  print(f"Ollama {route} unavailable: {exc}")
+          PYTHON
+
+  merge-gate:
+    name: Enforce email preview before merge
+    if: always()
+    needs: [prepare, preview]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require valid inputs and all three gated drafts
+        env:
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          PREVIEW_RESULT: ${{ needs.preview.result }}
+        run: |
+          if [[ "$PREPARE_RESULT" != "success" || "$PREVIEW_RESULT" != "success" ]]; then
+            echo "Email preview merge gate failed: prepare=$PREPARE_RESULT preview=$PREVIEW_RESULT" >&2
+            exit 1
+          fi
+          echo "All three no-send email previews passed their controller gates."

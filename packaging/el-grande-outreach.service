@@ -1,0 +1,24 @@
+[Unit]
+Description=El Grande Local Prospecting and Outreach
+After=network-online.target el-grande-qwen-controller.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/el-grande/outreach
+Environment=PYTHONPATH=/opt/el-grande/outreach:/opt/el-grande/integrations/all_by_devoll
+Environment=OUTLEAD_HOME=%h/.local/share/el-grande/outreach
+Environment=OUTLEAD_ENV_FILE=%h/.config/el-grande/desk.env
+Environment=OUTLEAD_SEED_CSV=/opt/el-grande/outreach/data/manistee-county-prospects.csv
+ExecStartPre=/usr/bin/python3 /opt/el-grande/outreach/seed_initial_contacts.py
+ExecStart=/usr/bin/python3 /opt/el-grande/outreach/webui/app.py
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/.local/share/el-grande/outreach %h/.config/el-grande
+
+[Install]
+WantedBy=default.target

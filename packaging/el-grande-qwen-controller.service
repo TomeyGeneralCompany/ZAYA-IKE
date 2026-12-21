@@ -1,0 +1,20 @@
+[Unit]
+Description=El Grande — Stage-Gated Local Qwen Controller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/el-grande/integrations/all_by_devoll
+EnvironmentFile=%h/.config/el-grande/desk.env
+ExecStart=/usr/bin/python3 /opt/el-grande/integrations/all_by_devoll/qwen_controller_server.py
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/.local/share/el-grande %h/.config/el-grande
+
+[Install]
+WantedBy=default.target

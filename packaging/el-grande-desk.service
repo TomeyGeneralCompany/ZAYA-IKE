@@ -1,0 +1,22 @@
+[Unit]
+Description=El Grande Local Operations Desk
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/el-grande
+EnvironmentFile=%h/.config/el-grande/desk.env
+# Keep the license gate implemented, but do not require purchase during private testing.
+Environment=EL_GRANDE_REQUIRE_LICENSE=0
+ExecStart=/usr/bin/python3 /opt/el-grande/integrations/all_by_devoll/desk.py
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/.local/share/el-grande %h/.config/el-grande
+
+[Install]
+WantedBy=default.target

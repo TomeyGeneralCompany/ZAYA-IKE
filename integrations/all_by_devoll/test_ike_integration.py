@@ -45,6 +45,19 @@ class TestZayaIkeIntegration(unittest.TestCase):
             self.assertEqual(cmd4[cmd4.index("--threads") + 1], "4")
             self.assertEqual(env4.get("OMP_NUM_THREADS"), "4")
 
+    def test_build_bridge_command_supports_4bit_gguf_and_control_vector(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake_gguf = Path(td) / "ike-sovereign-q4_k_m.gguf"
+            fake_gguf.write_bytes(b"GGUF")
+            fake_cv = Path(td) / "ike-steer.gguf"
+            fake_cv.write_bytes(b"GGUF")
+            with patch.dict(os.environ, {"IKE_CONTROL_VECTOR": str(fake_cv)}, clear=False):
+                cmd, _env = ike_runtime.build_bridge_command(model_path=fake_gguf, int8=True)
+            # GGUF is already 4-bit quantized, so --int8 is omitted and --control-vector is forwarded
+            self.assertNotIn("--int8", cmd)
+            self.assertIn("--control-vector", cmd)
+            self.assertEqual(cmd[cmd.index("--control-vector") + 1], str(fake_cv.resolve()))
+
     def test_end_to_end_controller_and_studio_against_live_ike_bridge(self):
         # Load IKE's real zaya_bridge server when IKE repo is available
         try:

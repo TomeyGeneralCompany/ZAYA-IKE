@@ -49,13 +49,20 @@ def discover_ike_repo() -> Path | None:
 
 
 def discover_ike_model() -> Path | None:
-    """Locate a local `.ike` sovereign binary."""
+    """Locate a local 4-bit `.gguf` (preferred for CPU speed) or `.ike` sovereign binary."""
+    env_gguf = str(os.getenv("IKE_GGUF_PATH") or "").strip()
     env_model = str(os.getenv("IKE_MODEL_PATH") or "").strip()
     here = Path(__file__).resolve()
     candidates = [
+        Path(env_gguf).expanduser() if env_gguf else None,
         Path(env_model).expanduser() if env_model else None,
+        Path.home() / ".ike" / "ike-sovereign-q4_k_m.gguf",
+        Path.home() / ".ike" / "ike-sovereign-q4_0.gguf",
+        Path.home() / ".ike" / "ike-sovereign.gguf",
         Path.home() / ".ike" / "ike-sovereign.ike",
+        Path.home() / ".local" / "share" / "el-grande" / "models" / "ike-sovereign-q4_k_m.gguf",
         Path.home() / ".local" / "share" / "el-grande" / "models" / "ike-sovereign.ike",
+        Path.home() / "IKE" / "ike-sovereign-q4_k_m.gguf",
         Path.home() / "IKE" / "ike-sovereign.ike",
         here.parents[3] / "IKE" / "ike-sovereign.ike",
     ]
@@ -140,8 +147,12 @@ def build_bridge_command(
         "--threads",
         str(resolved_threads),
     ]
-    if int8:
+    is_gguf = resolved_model.suffix.lower() == ".gguf"
+    if int8 and not is_gguf:
         cmd.append("--int8")
+    control_vec = str(os.getenv("IKE_CONTROL_VECTOR") or "").strip()
+    if is_gguf and control_vec:
+        cmd.extend(["--control-vector", str(Path(control_vec).expanduser().resolve())])
     return cmd, env
 
 

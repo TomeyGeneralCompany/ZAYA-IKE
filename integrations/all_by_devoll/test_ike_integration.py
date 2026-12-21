@@ -29,6 +29,22 @@ class TestZayaIkeIntegration(unittest.TestCase):
         self.assertGreaterEqual(controller.NUM_CTX, 4096)
         self.assertEqual(controller.READ_CHUNK_BYTES, 2400)
 
+    def test_build_bridge_command_pins_cpu_threads_and_int8(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake_model = Path(td) / "ike-sovereign.ike"
+            fake_model.write_bytes(b"IKE2")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("IKE_CPU_THREADS", None)
+                cmd, _env = ike_runtime.build_bridge_command(model_path=fake_model)
+            self.assertIn("--int8", cmd)
+            self.assertIn("--threads", cmd)
+            self.assertEqual(cmd[cmd.index("--threads") + 1], "0")
+
+            with patch.dict(os.environ, {"IKE_CPU_THREADS": "4"}, clear=False):
+                cmd4, env4 = ike_runtime.build_bridge_command(model_path=fake_model)
+            self.assertEqual(cmd4[cmd4.index("--threads") + 1], "4")
+            self.assertEqual(env4.get("OMP_NUM_THREADS"), "4")
+
     def test_end_to_end_controller_and_studio_against_live_ike_bridge(self):
         # Load IKE's real zaya_bridge server when IKE repo is available
         try:

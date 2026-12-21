@@ -107,6 +107,7 @@ def build_bridge_command(
     port: int = DEFAULT_IKE_PORT,
     int8: bool = True,
     max_seq_len: int = 4096,
+    threads: int | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """Build the subprocess command and environment to launch `ancestor.zaya_bridge`."""
     resolved_model = Path(model_path).expanduser().resolve() if model_path else discover_ike_model()
@@ -120,6 +121,10 @@ def build_bridge_command(
     if repo is not None:
         existing_pp = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = f"{repo}{os.pathsep}{existing_pp}" if existing_pp else str(repo)
+    resolved_threads = int(os.getenv("IKE_CPU_THREADS", "0")) if threads is None else int(threads)
+    if resolved_threads > 0:
+        env["OMP_NUM_THREADS"] = str(resolved_threads)
+        env["MKL_NUM_THREADS"] = str(resolved_threads)
     cmd = [
         sys.executable,
         "-m",
@@ -132,6 +137,8 @@ def build_bridge_command(
         str(int(port)),
         "--max-seq-len",
         str(int(max_seq_len)),
+        "--threads",
+        str(resolved_threads),
     ]
     if int8:
         cmd.append("--int8")

@@ -11,6 +11,7 @@
    python3 integrations/all_by_devoll/ike_runtime.py
    ```
 2. Start the ZAYA-IKE controller (`qwen_controller_server.py`) and services — they automatically route to `http://127.0.0.1:11435/api/chat` (`ike-sovereign:latest`, `NUM_CTX=4096`, `READ_CHUNK_BYTES=2400`) with strict JSON/Schema enforcement and verbatim READ-stage grounding.
+3. **Zero-Retraining CPU Boosts (active automatically)**: Launches with `--int8` and `--threads 0` (auto-pinning physical cores — e.g. 4 threads on a 4c/8t CPU — override via `IKE_CPU_THREADS`), plus IKE's built-in DoLa layer contrasting and lossless Prompt-Lookup speculative decoding for faster, sharper grounded replies on older CPUs.
 
 ---
 

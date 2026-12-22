@@ -153,6 +153,12 @@ def build_bridge_command(
     control_vec = str(os.getenv("IKE_CONTROL_VECTOR") or "").strip()
     if is_gguf and control_vec:
         cmd.extend(["--control-vector", str(Path(control_vec).expanduser().resolve())])
+    knn_store = str(os.getenv("IKE_KNN_STORE") or "").strip()
+    if (not is_gguf) and knn_store:
+        cmd.extend(["--knn-store", str(Path(knn_store).expanduser().resolve())])
+    kb_db = str(os.getenv("IKE_KNOWLEDGE_DB") or "").strip()
+    if kb_db:
+        cmd.extend(["--knowledge-db", str(Path(kb_db).expanduser().resolve())])
     return cmd, env
 
 

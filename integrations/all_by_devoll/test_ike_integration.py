@@ -58,6 +58,25 @@ class TestZayaIkeIntegration(unittest.TestCase):
             self.assertIn("--control-vector", cmd)
             self.assertEqual(cmd[cmd.index("--control-vector") + 1], str(fake_cv.resolve()))
 
+    def test_build_bridge_command_forwards_knn_store_and_knowledge_db(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake_ike = Path(td) / "ike-sovereign.ike"
+            fake_ike.write_bytes(b"IKE2")
+            fake_knn = Path(td) / "mem.iknn"
+            fake_knn.write_bytes(b"IKNN")
+            fake_kb = Path(td) / "kg.db"
+            fake_kb.write_bytes(b"")
+            with patch.dict(
+                os.environ,
+                {"IKE_KNN_STORE": str(fake_knn), "IKE_KNOWLEDGE_DB": str(fake_kb)},
+                clear=False,
+            ):
+                cmd, _env = ike_runtime.build_bridge_command(model_path=fake_ike)
+            self.assertIn("--knn-store", cmd)
+            self.assertEqual(cmd[cmd.index("--knn-store") + 1], str(fake_knn.resolve()))
+            self.assertIn("--knowledge-db", cmd)
+            self.assertEqual(cmd[cmd.index("--knowledge-db") + 1], str(fake_kb.resolve()))
+
     def test_end_to_end_controller_and_studio_against_live_ike_bridge(self):
         # Load IKE's real zaya_bridge server when IKE repo is available
         try:

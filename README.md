@@ -13,6 +13,7 @@
 2. Start the ZAYA-IKE controller (`qwen_controller_server.py`) and services — they automatically route to `http://127.0.0.1:11435/api/chat` (`ike-sovereign:latest`, `NUM_CTX=4096`, `READ_CHUNK_BYTES=2400`) with strict JSON/Schema enforcement and verbatim READ-stage grounding.
 3. **Zero-Retraining CPU Boosts (active automatically)**: Launches with `--int8` and `--threads 0` (auto-pinning physical cores — e.g. 4 threads on a 4c/8t CPU — override via `IKE_CPU_THREADS`), plus IKE's built-in DoLa layer contrasting and lossless Prompt-Lookup speculative decoding for faster, sharper grounded replies on older CPUs.
 4. **4-Bit C++ AVX2 Fast Path (`.gguf`)**: Export your `.ike` binary with `python -m ancestor.gguf_backend export --ike ike-sovereign.ike --out ~/.ike/ike-sovereign-q4_k_m.gguf --quant q4_k_m` (or point `IKE_GGUF_PATH` to any 4-bit GGUF model) and `ike_runtime.py` will automatically launch IKE's C++ `llama.cpp` runtime (4x–8x faster on older CPUs, optional `IKE_CONTROL_VECTOR` steering).
+5. **Heterodox Memory & Symbolic Core**: Set `IKE_KNN_STORE=~/.ike/knn_memory.iknn` (token-level Hopfield/kNN-LM datastore for `.ike`) and/or `IKE_KNOWLEDGE_DB=~/.ike/knowledge_graph.db` (explicit Datalog Knowledge Graph grounding) to expand domain recall and exact deduction with zero GPU retraining.
 
 ---
 
